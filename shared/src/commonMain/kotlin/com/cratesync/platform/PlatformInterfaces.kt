@@ -104,4 +104,14 @@ expect class PlatformDatabaseDriverFactory {
     fun createDriver(): SqlDriver?
 }
 
+/**
+ * Optional async key-value persistence backend for targets without a synchronous SQLite driver
+ * (such as Kotlin/WasmJs using IndexedDB). OAuth tokens are never stored here.
+ */
+interface LibraryPersistence {
+    suspend fun loadAll(): Map<String, String>
+    suspend fun put(key: String, value: String)
+    suspend fun remove(key: String)
+}
+
 expect fun createPlatformHttpClient(): HttpClient

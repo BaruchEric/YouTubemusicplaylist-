@@ -109,6 +109,11 @@ class CrateSyncStore(
         refreshWatcherLoop()
     }
 
+    suspend fun hydratePersistence() {
+        repository.hydrateFromPersistence()
+        refreshWatcherLoop()
+    }
+
     fun navigate(view: WorkspaceView, playlistId: String? = null, smartPlaylistId: String? = null) {
         _ui.value = _ui.value.copy(
             activeView = view,

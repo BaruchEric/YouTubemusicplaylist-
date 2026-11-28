@@ -4,6 +4,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.window.ComposeViewport
 import com.cratesync.platform.PlatformDatabaseDriverFactory
 import com.cratesync.platform.WasmFileSystem
+import com.cratesync.platform.WasmIndexedDbPersistence
 import com.cratesync.platform.WasmUrlOpener
 import com.cratesync.platform.WasmWebAudioEngine
 import com.cratesync.state.createCrateSyncStore
@@ -29,7 +30,13 @@ fun main() {
         auth = auth,
         urlOpener = WasmUrlOpener(),
         apiBaseUrl = origin,
+        persistence = WasmIndexedDbPersistence(),
     )
+
+    // Hydrate saved tracks, playlists, watched folders, and settings from IndexedDB.
+    appScope.launch {
+        runCatching { store.hydratePersistence() }
+    }
 
     // Firebase is optional for the local-first dashboard. Initialize it in the
     // background and retry transient config/network failures; a sign-in click while
