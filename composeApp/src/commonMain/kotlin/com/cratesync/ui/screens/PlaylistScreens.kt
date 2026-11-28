@@ -3,6 +3,7 @@ package com.cratesync.ui.screens
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -61,19 +62,19 @@ fun PlaylistScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         StudioPanel(modifier = Modifier.fillMaxWidth()) {
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth().padding(16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(playlist.name, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = CrateColors.TextPrimary)
                     Text(
                         "${orderedTracks.size} tracks · ${diff.matchedCount} YT matched · +${diff.toAdd.size} / -${diff.toRemove.size} pending · ~${pushEstimate.quotaUnits} quota units",
                         style = CrateType.TabularMono,
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { onExportM3u8(playlist, orderedTracks) }) { Text("Export M3U8", fontSize = 12.sp) }
                     Button(
                         enabled = pushEstimate.matchedCount > 0,
@@ -83,6 +84,11 @@ fun PlaylistScreen(
                     TextButton(onClick = { onDeletePlaylist(playlist) }) { Text("Delete", color = CrateColors.CrimsonError, fontSize = 12.sp) }
                 }
             }
+        }
+
+        if (orderedTracks.isEmpty()) {
+            Text("This playlist has no tracks yet.", color = CrateColors.TextSecondary, fontSize = 13.sp)
+            return@Column
         }
 
         StudioPanel(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -133,7 +139,7 @@ fun SmartPlaylistScreen(
                 Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Smart Playlist Presets", style = CrateType.SectionTitle)
                     Text("Live rule-driven playlists that automatically update as your folders change.", fontSize = 12.sp, color = CrateColors.TextSecondary)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         SmartPlaylists.PRESETS.forEach { preset ->
                             OutlinedButton(onClick = { onCreateFromPreset(SmartPlaylists.fromPreset(preset)) }) {
                                 Text(preset.label, fontSize = 12.sp)
@@ -149,16 +155,16 @@ fun SmartPlaylistScreen(
             SmartPlaylists.evaluate(smartPlaylist, tracks, playStats)
         }
         StudioPanel(modifier = Modifier.fillMaxWidth()) {
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth().padding(16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Column {
                     Text(smartPlaylist.name, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = CrateColors.TextPrimary)
                     Text("${evaluated.size} dynamic tracks · Match ${smartPlaylist.matchMode.name} of ${smartPlaylist.rules.size} rules", style = CrateType.TabularMono)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         enabled = evaluated.isNotEmpty(),
                         onClick = { onPlayTrack(evaluated.first(), evaluated) },
@@ -170,6 +176,11 @@ fun SmartPlaylistScreen(
                     ) { Text("Save as Playlist") }
                 }
             }
+        }
+
+        if (evaluated.isEmpty()) {
+            Text("No tracks match these rules yet.", color = CrateColors.TextSecondary, fontSize = 13.sp)
+            return@Column
         }
 
         StudioPanel(modifier = Modifier.weight(1f).fillMaxWidth()) {

@@ -5,10 +5,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,6 +19,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,15 +41,22 @@ import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,6 +74,7 @@ import com.cratesync.model.WorkspaceView
 import com.cratesync.ui.theme.CrateColors
 import com.cratesync.ui.theme.CrateType
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AdaptiveShell(
     activeView: WorkspaceView,
@@ -80,7 +92,7 @@ fun AdaptiveShell(
     onCreatePlaylist: () -> Unit,
     onOpenUrl: (String) -> Unit,
     miniPlayer: @Composable () -> Unit,
-    content: @Composable () -> Unit,
+    content: @Composable BoxScope.() -> Unit,
 ) {
     BoxWithConstraints(
         modifier = Modifier.fillMaxSize().background(CrateColors.Canvas)
@@ -88,7 +100,7 @@ fun AdaptiveShell(
         val isCompact = maxWidth < 840.dp
 
         if (isCompact) {
-            // Mobile Adaptive Layout (52dp TopBar + scrollable content + docked MiniPlayer + thumb-zone BottomNav)
+            var showPlaylists by rememberSaveable { mutableStateOf(false) }
             Column(modifier = Modifier.fillMaxSize()) {
                 MobileTopBar(
                     activeView = activeView,
@@ -103,8 +115,42 @@ fun AdaptiveShell(
                 miniPlayer()
                 MobileBottomNav(
                     activeView = activeView,
-                    onNavigate = { v -> onNavigate(v, null, null) },
+                    onNavigate = { view ->
+                        if (view == WorkspaceView.PLAYLIST) showPlaylists = true
+                        else onNavigate(view, null, null)
+                    },
                 )
+            }
+            if (showPlaylists) {
+                ModalBottomSheet(
+                    onDismissRequest = { showPlaylists = false },
+                    containerColor = CrateColors.Surface,
+                ) {
+                    LazyColumn(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+                        item {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text("Playlists", modifier = Modifier.weight(1f), style = CrateType.SectionTitle)
+                                TextButton(onClick = {
+                                    showPlaylists = false
+                                    onCreatePlaylist()
+                                }) { Text("Create playlist") }
+                            }
+                        }
+                        items(playlists, key = { "playlist-${it.id}" }) { playlist ->
+                            SidebarNavItem(playlist.name, Icons.Default.QueueMusic, activeView == WorkspaceView.PLAYLIST && playlist.id == selectedPlaylistId) {
+                                showPlaylists = false
+                                onNavigate(WorkspaceView.PLAYLIST, playlist.id, null)
+                            }
+                        }
+                        items(smartPlaylists, key = { "smart-${it.id}" }) { playlist ->
+                            SidebarNavItem(playlist.name, Icons.Default.AutoAwesome, activeView == WorkspaceView.SMART_PLAYLIST && playlist.id == selectedSmartPlaylistId) {
+                                showPlaylists = false
+                                onNavigate(WorkspaceView.SMART_PLAYLIST, null, playlist.id)
+                            }
+                        }
+                        item { Spacer(Modifier.height(16.dp)) }
+                    }
+                }
             }
         } else {
             // Desktop & Web Studio Layout (260dp Sidebar + 56dp TopBar + Main Viewport + MiniPlayer)
@@ -401,13 +447,24 @@ private fun MobileTopBar(
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(
-            text = workspaceTitle(activeView),
+            text = if (activeView == WorkspaceView.TRANSFER) "Drive" else workspaceTitle(activeView),
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             fontSize = 16.sp,
             fontWeight = FontWeight.Bold,
             color = CrateColors.TextPrimary,
         )
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            WatcherStatusControl(watcherStatus, "", onWatcherClick)
+            IconButton(onClick = onWatcherClick) {
+                val (icon, tint) = when (watcherStatus) {
+                    DirectoryWatcherStatus.WATCHING -> Icons.Default.Visibility to CrateColors.Emerald
+                    DirectoryWatcherStatus.SYNCING -> Icons.Default.Refresh to CrateColors.Amber
+                    DirectoryWatcherStatus.PAUSED -> Icons.Default.PauseCircle to CrateColors.Amber
+                    DirectoryWatcherStatus.IDLE -> Icons.Default.History to CrateColors.TextSecondary
+                }
+                Icon(icon, contentDescription = "Scan logs: ${watcherStatus.name.lowercase()}", tint = tint)
+            }
             IconButton(onClick = onSearchClick, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Default.Search, contentDescription = "Smart Search", tint = CrateColors.TextPrimary)
             }
@@ -433,11 +490,12 @@ private fun MobileBottomNav(
     NavigationBar(
         containerColor = CrateColors.NavChrome,
         tonalElevation = 0.dp,
-        modifier = Modifier.height(62.dp).border(width = 1.dp, color = CrateColors.BorderHairline),
+        windowInsets = WindowInsets(0, 0, 0, 0),
+        modifier = Modifier.height(68.dp).border(width = 1.dp, color = CrateColors.BorderHairline),
     ) {
         for ((view, label, icon) in items) {
             NavigationBarItem(
-                selected = activeView == view,
+                selected = activeView == view || (view == WorkspaceView.PLAYLIST && activeView == WorkspaceView.SMART_PLAYLIST),
                 onClick = { onNavigate(view) },
                 icon = { Icon(icon, contentDescription = label, modifier = Modifier.size(20.dp)) },
                 label = { Text(label, fontSize = 11.sp) },

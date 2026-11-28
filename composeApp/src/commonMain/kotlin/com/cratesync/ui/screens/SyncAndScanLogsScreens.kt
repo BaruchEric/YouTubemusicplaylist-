@@ -3,6 +3,7 @@ package com.cratesync.ui.screens
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -52,15 +53,16 @@ fun SyncQueueScreen(
         modifier = Modifier.fillMaxSize().padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        StudioPanel(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        StudioPanel(modifier = if (pendingDiffs.isEmpty()) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().weight(1f)) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Pending Playlist Sync Diffs", style = CrateType.SectionTitle)
+                if (pendingDiffs.isEmpty()) Text("No playlists queued.", color = CrateColors.TextSecondary, fontSize = 13.sp)
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(pendingDiffs, key = { it.first.id }) { (pl, diff) ->
-                        Row(
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Column {
                                 Text(pl.name, color = CrateColors.TextPrimary, fontWeight = FontWeight.Medium, fontSize = 13.sp)
@@ -81,9 +83,10 @@ fun SyncQueueScreen(
             }
         }
 
-        StudioPanel(modifier = Modifier.weight(0.8f).fillMaxWidth()) {
+        StudioPanel(modifier = if (syncHistory.isEmpty()) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().weight(0.8f)) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Sync History (${syncHistory.size})", style = CrateType.SectionTitle)
+                if (syncHistory.isEmpty()) Text("No syncs yet.", color = CrateColors.TextSecondary, fontSize = 13.sp)
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(syncHistory, key = { it.id }) { evt ->
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -114,12 +117,12 @@ fun ScanLogsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         StudioPanel(modifier = Modifier.fillMaxWidth()) {
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth().padding(14.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Watcher Interval:", fontSize = 12.sp, color = CrateColors.TextSecondary)
                     listOf(0 to "Off", 2 to "2m", 5 to "5m", 15 to "15m").forEach { (mins, label) ->
                         OutlinedButton(onClick = { onSetWatcherInterval(mins) }) {
@@ -127,7 +130,7 @@ fun ScanLogsScreen(
                         }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onRescanNow) { Text("Re-scan Now", fontSize = 12.sp) }
                     OutlinedButton(onClick = onExportJson) { Text("Export JSON", fontSize = 12.sp) }
                     TextButton(onClick = onClearLogs) { Text("Clear", color = CrateColors.CrimsonError, fontSize = 12.sp) }

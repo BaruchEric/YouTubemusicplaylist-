@@ -174,7 +174,10 @@ fun CrateSyncApp(store: CrateSyncStore) {
                         trackCount = tracks.size,
                         onSignInDrive = {
                             store.scope.launch {
-                                runCatching { store.auth.signInGoogle(requestDrive = true) }
+                                runCatching {
+                                    if (store.auth.user.value == null) store.auth.signInGoogle(requestDrive = true)
+                                    else store.auth.requestAdditionalScopes(drive = true)
+                                }
                                     .onFailure { store.showToast(it.message ?: "Google sign-in unavailable.", ToastLevel.WARNING) }
                             }
                         },
@@ -184,6 +187,11 @@ fun CrateSyncApp(store: CrateSyncStore) {
                         onRemoveMapping = store::removeFolderMappingWithConfirmation,
                     )
                 }
+                ToastOverlay(
+                    toasts = ui.toasts,
+                    onDismiss = store::dismissToast,
+                    modifier = Modifier.align(Alignment.BottomEnd),
+                )
             }
 
             if (ui.isSmartSearchOpen) {
@@ -241,12 +249,6 @@ fun CrateSyncApp(store: CrateSyncStore) {
                     onOpenUrl = store.urlOpener::openUrl,
                 )
             }
-
-            ToastOverlay(
-                toasts = ui.toasts,
-                onDismiss = store::dismissToast,
-                modifier = Modifier.align(Alignment.BottomEnd),
-            )
         }
     }
 }

@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,6 +26,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cratesync.core.DailyListeningPoint
@@ -54,52 +57,91 @@ fun GenreDistributionChartCard(
             if (slices.isEmpty()) {
                 Text("Scan local folders to visualize genre distribution.", fontSize = 12.sp, color = CrateColors.TextMuted)
             } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    Canvas(modifier = Modifier.size(132.dp)) {
-                        var startAngle = -90f
-                        val stroke = Stroke(width = 24f)
-                        val pad = 16f
-                        val arcSize = Size(size.width - pad * 2, size.height - pad * 2)
-                        slices.forEachIndexed { idx, slice ->
-                            val sweep = (slice.share * 360f).coerceAtLeast(2f)
-                            drawArc(
-                                color = CrateColors.ChartPalette[idx % CrateColors.ChartPalette.size],
-                                startAngle = startAngle,
-                                sweepAngle = sweep - 1.5f,
-                                useCenter = false,
-                                topLeft = Offset(pad, pad),
-                                size = arcSize,
-                                style = stroke,
-                            )
-                            startAngle += sweep
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val isCompact = maxWidth < 420.dp
+                    if (isCompact) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            GenreDonut(slices, compact = true)
+                            GenreLegend(slices)
                         }
-                    }
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        slices.take(6).forEachIndexed { idx, slice ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(CrateColors.ChartPalette[idx % CrateColors.ChartPalette.size])
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(slice.genre, fontSize = 12.sp, color = CrateColors.TextPrimary)
-                                }
-                                Text("${slice.count} · ${(slice.share * 100).toInt()}%", style = CrateType.TabularMono)
-                            }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            GenreDonut(slices)
+                            GenreLegend(slices, modifier = Modifier.weight(1f))
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GenreDonut(
+    slices: List<GenreSlice>,
+    compact: Boolean = false,
+) {
+    Canvas(modifier = Modifier.size(if (compact) 112.dp else 132.dp)) {
+        var startAngle = -90f
+        val stroke = Stroke(width = if (compact) 20f else 24f)
+        val pad = if (compact) 14f else 16f
+        val arcSize = Size(size.width - pad * 2, size.height - pad * 2)
+        slices.forEachIndexed { idx, slice ->
+            val sweep = (slice.share * 360f).coerceAtLeast(2f)
+            drawArc(
+                color = CrateColors.ChartPalette[idx % CrateColors.ChartPalette.size],
+                startAngle = startAngle,
+                sweepAngle = sweep - 1.5f,
+                useCenter = false,
+                topLeft = Offset(pad, pad),
+                size = arcSize,
+                style = stroke,
+            )
+            startAngle += sweep
+        }
+    }
+}
+
+@Composable
+private fun GenreLegend(
+    slices: List<GenreSlice>,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        slices.take(6).forEachIndexed { idx, slice ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(CrateColors.ChartPalette[idx % CrateColors.ChartPalette.size])
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        slice.genre,
+                        fontSize = 12.sp,
+                        color = CrateColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text("${slice.count} · ${(slice.share * 100).toInt()}%", style = CrateType.TabularMono, maxLines = 1)
             }
         }
     }
@@ -119,23 +161,41 @@ fun DailyListeningChartCard(
             Text("Completed & active listening minutes across the last ${points.size} days", fontSize = 12.sp, color = CrateColors.TextSecondary)
             Spacer(Modifier.height(14.dp))
             val maxVal = points.maxOfOrNull { it.plays }?.coerceAtLeast(1) ?: 1
-            Canvas(modifier = Modifier.fillMaxWidth().height(130.dp)) {
-                if (points.size < 2) return@Canvas
-                val stepX = size.width / (points.size - 1)
-                val linePath = Path()
-                points.forEachIndexed { i, pt ->
-                    val x = i * stepX
-                    val y = size.height - (pt.plays.toFloat() / maxVal) * (size.height - 16f) - 8f
-                    if (i == 0) linePath.moveTo(x, y) else linePath.lineTo(x, y)
-                    drawCircle(CrateColors.Accent, radius = 4f, center = Offset(x, y))
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val isCompact = maxWidth < 420.dp
+                Canvas(modifier = Modifier.fillMaxWidth().height(if (isCompact) 112.dp else 130.dp)) {
+                    if (points.size < 2) return@Canvas
+                    val stepX = size.width / (points.size - 1)
+                    val linePath = Path()
+                    points.forEachIndexed { i, pt ->
+                        val x = i * stepX
+                        val y = size.height - (pt.plays.toFloat() / maxVal) * (size.height - 16f) - 8f
+                        if (i == 0) linePath.moveTo(x, y) else linePath.lineTo(x, y)
+                        drawCircle(CrateColors.Accent, radius = 4f, center = Offset(x, y))
+                    }
+                    drawPath(linePath, color = CrateColors.Accent, style = Stroke(width = 3f))
                 }
-                drawPath(linePath, color = CrateColors.Accent, style = Stroke(width = 3f))
-            }
-            Spacer(Modifier.height(6.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(points.firstOrNull()?.label.orEmpty(), style = CrateType.TabularMono)
-                Text("${points.sumOf { it.plays }} plays · ${points.sumOf { it.minutes }} min", style = CrateType.TabularMono)
-                Text(points.lastOrNull()?.label.orEmpty(), style = CrateType.TabularMono)
+                Spacer(Modifier.height(6.dp))
+                if (isCompact) {
+                    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            "${points.sumOf { it.plays }} plays · ${points.sumOf { it.minutes }} min",
+                            style = CrateType.TabularMono,
+                            modifier = Modifier.fillMaxWidth(),
+                            textAlign = TextAlign.Center,
+                        )
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(points.firstOrNull()?.label.orEmpty(), style = CrateType.TabularMono)
+                            Text(points.lastOrNull()?.label.orEmpty(), style = CrateType.TabularMono)
+                        }
+                    }
+                } else {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(points.firstOrNull()?.label.orEmpty(), style = CrateType.TabularMono)
+                        Text("${points.sumOf { it.plays }} plays · ${points.sumOf { it.minutes }} min", style = CrateType.TabularMono)
+                        Text(points.lastOrNull()?.label.orEmpty(), style = CrateType.TabularMono)
+                    }
+                }
             }
         }
     }
@@ -169,8 +229,20 @@ fun WeeklyHabitsChartCard(
                 }
             }
             Spacer(Modifier.height(6.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
-                points.forEach { Text(it.dayLabel, style = CrateType.TabularMono) }
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val labelStyle = CrateType.TabularMono.copy(fontSize = if (maxWidth < 420.dp) 10.sp else 12.sp)
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    points.forEach {
+                        Text(
+                            it.dayLabel,
+                            style = labelStyle,
+                            modifier = Modifier.weight(1f),
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
         }
     }
@@ -204,8 +276,20 @@ fun WeeklyTracksAddedChartCard(
                 }
             }
             Spacer(Modifier.height(6.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
-                points.forEach { Text(it.weekLabel, style = CrateType.TabularMono) }
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val labelStyle = CrateType.TabularMono.copy(fontSize = if (maxWidth < 420.dp) 10.sp else 12.sp)
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    points.forEach {
+                        Text(
+                            it.weekLabel,
+                            style = labelStyle,
+                            modifier = Modifier.weight(1f),
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
         }
     }
@@ -221,12 +305,31 @@ fun ListeningHeatmapCard(
 ) {
     StudioPanel(modifier = modifier.padding(2.dp)) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column {
-                    Text("Listening Activity Heatmap", style = CrateType.SectionTitle)
-                    Text("12-week daily session density", fontSize = 12.sp, color = CrateColors.TextSecondary)
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val isCompact = maxWidth < 420.dp
+                if (isCompact) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Listening Activity Heatmap", style = CrateType.SectionTitle)
+                        Text("12-week daily session density", fontSize = 12.sp, color = CrateColors.TextSecondary)
+                        Text(
+                            "${cells.sumOf { it.plays }} sessions",
+                            style = CrateType.TabularMono,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column {
+                            Text("Listening Activity Heatmap", style = CrateType.SectionTitle)
+                            Text("12-week daily session density", fontSize = 12.sp, color = CrateColors.TextSecondary)
+                        }
+                        Text("${cells.sumOf { it.plays }} sessions", style = CrateType.TabularMono, fontWeight = FontWeight.Medium)
+                    }
                 }
-                Text("${cells.sumOf { it.plays }} sessions", style = CrateType.TabularMono, fontWeight = FontWeight.Medium)
             }
             Spacer(Modifier.height(12.dp))
             val intensityColors = listOf(
