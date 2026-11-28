@@ -1,6 +1,7 @@
 # /etc/systemd/system/cratesync.service
 # CrateSync at https://music.beric.ca (beric-mini tunnel, beric.ca edge gate).
-# Code: /opt/stacks/cratesync/app, copied and built by deploy/deploy-mini.sh.
+# Server JAR: /opt/stacks/cratesync/server/current.jar (Ktor Netty JVM backend)
+# Web bundle: /opt/stacks/cratesync/web/current (versioned Kotlin/Wasm production release)
 # Secrets: /opt/stacks/cratesync/env (mode 600), which holds GEMINI_API_KEY and
 # GEMINI_ALLOWED_EMAILS. Without that file the AI endpoints answer 503 and
 # everything else works.
@@ -11,13 +12,14 @@ Wants=network-online.target
 
 [Service]
 User=eric
-WorkingDirectory=/opt/stacks/cratesync/app
-Environment=NODE_ENV=production
+WorkingDirectory=/opt/stacks/cratesync
 Environment=BIND_HOST=127.0.0.1
 Environment=PORT=4420
+Environment=CRATESYNC_WEB_DIR=/opt/stacks/cratesync/web/current
+Environment=CRATESYNC_LEGACY_STUDIO_DIR=/opt/stacks/cratesync/studio
 EnvironmentFile=-/opt/stacks/cratesync/env
 Environment=PATH=/home/eric/.local/share/mise/shims:/home/eric/.local/bin:/usr/local/bin:/usr/bin
-ExecStart=/home/eric/.local/share/mise/shims/node server.ts
+ExecStart=/home/eric/.local/share/mise/shims/java -Xms128m -Xmx512m -jar /opt/stacks/cratesync/server/current.jar
 Restart=always
 RestartSec=5
 # Omarchy's default stop timeout is 5 seconds.

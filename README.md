@@ -7,8 +7,8 @@ CrateSync is a local-first music library studio, playlist curation hub, Google D
 - **Android** (Compose Multiplatform + Media3 / ExoPlayer + SQLDelight Android driver + OkHttp)
 - **iOS** (Compose Multiplatform via `MainViewController` + SwiftUI host `iosApp` + AVAudioEngine bridge + SQLDelight Native driver + Darwin)
 - **Desktop (macOS, Windows, Linux)** (Compose Desktop JVM + dual-deck JVM audio & PCM loudness decoder + SQLDelight JDBC SQLite + CIO)
-- **Web (Kotlin/WasmJs)** (ComposeViewport + Web Audio bridge + Ktor Js engine)
-- **Server (`:server`)** (Ktor Netty JVM backend proxying authenticated `gemini-4-hydrogen` metadata grounding and genre classification)
+- **Web (Kotlin/WasmJs)** (ComposeViewport + File System Access API / directory input + dual-deck Web Audio API & ReplayGain loudness decoder + IndexedDB persistence + Ktor Js engine)
+- **Server (`:server`)** (Ktor Netty JVM backend serving the versioned Kotlin/Wasm web app at `/` and proxying authenticated `gemini-4-hydrogen` metadata grounding and genre classification)
 
 ## Module Layout
 
@@ -57,7 +57,7 @@ Android uses Google Play services authorization and iOS uses the system browser 
 
 Desktop opens the system browser and listens for a one-time callback on an available localhost port from 3000 through 3002. The Kotlin web client opens a Firebase Google popup on its own origin. Both use Firebase App Check with reCAPTCHA Enterprise. The web development server uses the authorized origin `http://localhost:8080`.
 
-The iOS targets are `iosArm64` and `iosSimulatorArm64`. On Kotlin/Wasm the folder picker, playback and local database still need browser implementations. See [deployment instructions](docs/DEPLOY.md) for the two web clients.
+The iOS targets are `iosArm64` and `iosSimulatorArm64`. See [deployment instructions](docs/DEPLOY.md) for publishing the Kotlin/Wasm client and Ktor server to `music.beric.ca`.
 
 ## Privacy & Policies
 

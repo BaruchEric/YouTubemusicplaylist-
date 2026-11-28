@@ -13,6 +13,7 @@ import io.ktor.server.application.Application
 import io.ktor.server.application.install
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
+import io.ktor.server.plugins.autohead.AutoHeadResponse
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.cors.routing.CORS
 import io.ktor.server.plugins.statuspages.StatusPages
@@ -24,6 +25,8 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+
+import java.nio.file.Path
 
 @Serializable
 private data class HealthResponse(
@@ -42,7 +45,10 @@ fun main() {
 fun Application.crateSyncServerModule(
     authGuard: FirebaseAuthGuard = FirebaseAuthGuard(),
     geminiService: GeminiService = GeminiService(HttpClient(CIO)),
+    webDir: Path? = resolveDefaultWebDir(),
+    legacyStudioDir: Path? = resolveDefaultLegacyStudioDir(),
 ) {
+    install(AutoHeadResponse)
     install(ContentNegotiation) {
         json(Json { ignoreUnknownKeys = true; encodeDefaults = true })
     }
@@ -139,5 +145,7 @@ fun Application.crateSyncServerModule(
                 }
             }
         }
+
+        installWebAppRoutes(webDir = webDir, legacyStudioDir = legacyStudioDir)
     }
 }

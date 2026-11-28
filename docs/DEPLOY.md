@@ -2,37 +2,33 @@
 
 CrateSync runs at https://music.beric.ca. The server is `cratesync.service` on macmini-2018, listening on `127.0.0.1:4420`. The `beric-mini` Cloudflare tunnel carries the hostname to that port, and the beric.ca edge gate asks for a sign-in before any request reaches it.
 
-The library stays in each browser. The server holds no user data: it serves the built app and the two AI endpoints.
-
-## What music.beric.ca serves now
-
-The root path serves the React library and its two AI endpoints. The `fix/web-google-reconnect` branch contains the web server and its Google reconnect flow. The Kotlin/Wasm client from main is mounted at `/studio/`. Both routes use the same edge gate and authorized Google origin.
-
-### Publish Kotlin/Wasm
-
-Run `deploy/deploy-studio.sh` from the Kotlin checkout. It builds the production distribution, uploads it under `/opt/stacks/cratesync/studio/releases`, verifies the checksums and switches the `current` symlink. The entry page pins all relative assets to that release. Earlier release URLs continue serving existing tabs. The script checks the entry point, JavaScript, Firebase configuration and Wasm binaries against the local HTTP origin and restores the previous release if verification fails. Use `deploy/deploy-studio.sh --built` to publish an already verified production distribution. The root service must be running the web branch with the Studio mount. `MINI_HOST` selects the SSH alias and defaults to `macmini-ts`.
-
-### Publish the React app and server
-
-Use a checkout of `fix/web-google-reconnect` for `bun run deploy`. Its deploy script copies the committed React tree into `/opt/stacks/cratesync/app`. Studio releases live in a sibling directory and can be deployed independently.
+The library stays in each browser (persisted in IndexedDB). The Ktor JVM server (`:server`) holds no user data: it serves the versioned Kotlin/Wasm client at `/` (redirecting legacy `/studio/` URLs to `/`) and exposes `/api/health` plus the two authenticated Gemini AI endpoints.
 
 ## Deploy a new version
 
 ```bash
-bun run deploy
+deploy/deploy-mini.sh
 ```
 
-`deploy/deploy-mini.sh` refuses a dirty tree, so what runs is always a commit. It copies the tree to `/opt/stacks/cratesync/app` on the mini, runs `bun install --frozen-lockfile` and `bun run build` there, installs `deploy/cratesync.service`, restarts it, and fails unless `127.0.0.1:4420` answers with the page that build made. The deployed commit is in `/opt/stacks/cratesync/DEPLOYED`.
+Use `deploy/deploy-mini.sh --built` to publish already built `:server:shadowJar` and `:composeApp:wasmJsBrowserDistribution` artifacts. Set `MINI_HOST` (e.g. `MINI_HOST=macmini-ts`) to pin the SSH alias.
 
-Run the ship gates first (`bun run lint`, `bun test`, `bun run build`). The script does not.
+`deploy/deploy-mini.sh` refuses a dirty tree, so what runs is always a commit. It builds the Ktor shadow JAR (`:server:shadowJar`) and Kotlin/Wasm production bundle (`:composeApp:wasmJsBrowserDistribution`), uploads both with SHA-256 verification to `/opt/stacks/cratesync/`, switches the `web/current` and `server/current.jar` symlinks, installs `deploy/cratesync.service`, restarts it, and verifies:
 
-A deploy replaces the scripts under `dist/assets`, whose names carry a hash of their contents. A tab that was open before the deploy keeps working: it fetched every screen's script 1.5 seconds after it loaded. A tab that still asks for an old script gets a `404` and reloads itself once, which brings the new build. `docs/ARCHITECTURE.md` has the details under "How the client code is split".
+- `GET http://127.0.0.1:4420/api/health` answers `200 OK`
+- `GET http://127.0.0.1:4420/` returns the entry page pinned to `<base href="/releases/<sha256>/">`
+- `index.html`, `cratesyncWeb.js`, `firebase-applet-config.json`, and every `*.wasm` match byte-for-byte
+- `GET http://127.0.0.1:4420/studio/` permanently redirects to `/`
+
+If any check fails, the script restores the previous symlinks and systemd unit automatically. The deployed commit is written to `/opt/stacks/cratesync/DEPLOYED`.
+
+Earlier release directories under `/opt/stacks/cratesync/web/releases/` remain immutable so tabs opened before a deploy continue fetching their exact pinned assets.
 
 ## What lives on the mini
 
 | Path | What it is |
 | --- | --- |
-| `/opt/stacks/cratesync/app` | The copied tree and its `dist/`. Overwritten by every deploy. |
+| `/opt/stacks/cratesync/server/current.jar` | Symlink to the active Ktor fat JAR under `server/releases/`. |
+| `/opt/stacks/cratesync/web/current` | Symlink to the active Kotlin/Wasm release under `web/releases/<sha256>/`. |
 | `/opt/stacks/cratesync/env` | `GEMINI_API_KEY` and `GEMINI_ALLOWED_EMAILS`, mode 600. Never copied from this repo and never overwritten by a deploy. Without it the AI endpoints answer 503 and the rest works. |
 | `/etc/systemd/system/cratesync.service` | The unit, installed from `deploy/cratesync.service`. |
 
@@ -56,4 +52,4 @@ These were set once, on 2026-11-26. A new hostname needs all of them again.
 
 ## Roll back
 
-Check out the commit to return to and run `bun run deploy`. To take the site down, `sudo systemctl disable --now cratesync` on the mini, and `bun run tunnel unroute music.beric.ca` in the homelab repo to drop the DNS record.
+Check out the commit to return to and run `deploy/deploy-mini.sh`. To take the site down, `sudo systemctl disable --now cratesync` on the mini, and `bun run tunnel unroute music.beric.ca` in the homelab repo to drop the DNS record.

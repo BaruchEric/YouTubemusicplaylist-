@@ -1,14 +1,10 @@
 #!/usr/bin/env bash
-# Deploys this checkout to macmini-2018, where cratesync.service serves it at
-# https://music.beric.ca through the beric-mini tunnel, behind the beric.ca edge gate.
+# Deploys the Kotlin Multiplatform server (:server) and Kotlin/Wasm web client (:composeApp)
+# from main to macmini-2018, where cratesync.service serves https://music.beric.ca on
+# 127.0.0.1:4420 behind the beric-mini tunnel and beric.ca edge gate.
 #
-# It copies the committed tree, installs and builds on the mini, installs the unit,
-# restarts it, and checks that the server answers with the build it just made.
-# The tunnel rule and the DNS record are set up once, in the homelab repo
-# (services/tunnels). See docs/DEPLOY.md.
-#
-# Usage: bun run deploy            deploy HEAD (refuses a dirty tree)
-#        MINI_HOST=macmini-ts ...  pin the ssh alias
+# Usage: deploy/deploy-mini.sh [--built]
+#        MINI_HOST=macmini-ts deploy/deploy-mini.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -16,67 +12,148 @@ DEST=/opt/stacks/cratesync
 PORT=4420
 UNIT=cratesync.service
 
-# Main became a Kotlin Multiplatform project in 9e95771 and no longer holds the
-# Bun web app. The rsync below runs with --delete before anything is built, so
-# copying that tree would remove server.ts on the mini, and music.beric.ca would
-# go down at the next restart of the unit.
-if [ ! -f server.ts ] || [ ! -f bun.lock ]; then
-  echo "This tree has no Bun web app (server.ts and bun.lock), so this script has nothing to deploy." >&2
-  echo "music.beric.ca keeps serving the last web build. docs/DEPLOY.md says how to redeploy it." >&2
-  exit 1
-fi
+BUILD_MODE="build"
+case "${1:-}" in
+    "") ;;
+    --built) BUILD_MODE="built" ;;
+    *) echo "Usage: $0 [--built]" >&2; exit 2 ;;
+esac
 
 if [ -n "$(git status --porcelain)" ]; then
-  echo "The working tree has uncommitted changes. Commit them first, so what runs is a commit." >&2
-  exit 1
+    echo "The working tree has uncommitted changes. Commit them first so what runs is always a commit." >&2
+    exit 1
 fi
 REV=$(git rev-parse --short HEAD)
 
+if [ "$BUILD_MODE" = "build" ]; then
+    ./gradlew :server:shadowJar :composeApp:wasmJsBrowserDistribution
+fi
+
+JAR=server/build/libs/server-all.jar
+DIST=composeApp/build/dist/wasmJs/productionExecutable
+
+test -s "$JAR"
+for file in index.html cratesyncWeb.js firebase-applet-config.json; do
+    test -s "$DIST/$file"
+done
+compgen -G "$DIST/*.wasm" > /dev/null
+
 HOST=""
 for candidate in ${MINI_HOST:-macmini-ip macmini macmini-ts}; do
-  if ssh -o ConnectTimeout=4 -o BatchMode=yes "$candidate" true 2>/dev/null; then
-    HOST=$candidate
-    break
-  fi
+    if ssh -o ConnectTimeout=4 -o BatchMode=yes "$candidate" true 2>/dev/null; then
+        HOST=$candidate
+        break
+    fi
 done
 if [ -z "$HOST" ]; then
-  echo "macmini-2018 does not answer on any ssh alias." >&2
-  exit 1
+    echo "macmini-2018 does not answer on any ssh alias." >&2
+    exit 1
 fi
-echo "Deploying $REV to $HOST:$DEST"
 
-ssh "$HOST" "mkdir -p $DEST/app"
-# .env files stay local: the mini reads its secrets from $DEST/env.
-rsync -az --delete \
-  --exclude .git --exclude node_modules --exclude dist --exclude coverage \
-  --exclude .impeccable --include .env.example --exclude '.env*' \
-  ./ "$HOST:$DEST/app/"
+MANIFEST=$(mktemp)
+trap 'rm -f "$MANIFEST"' EXIT
+(cd "$DIST" && find . -type f ! -name '*.map' | LC_ALL=C sort | while IFS= read -r asset; do
+    shasum -a 256 "$asset"
+done) > "$MANIFEST"
+RELEASE=$(shasum -a 256 "$MANIFEST" | cut -d' ' -f1)
+JAR_SHA=$(shasum -a 256 "$JAR" | cut -d' ' -f1)
 
-ssh "$HOST" REV="$REV" DEST="$DEST" PORT="$PORT" UNIT="$UNIT" 'bash -s' <<'REMOTE'
+echo "Deploying commit $REV (web $RELEASE, server ${JAR_SHA:0:12}) to $HOST:$DEST"
+
+STAGE=$(ssh "$HOST" "mkdir -p $DEST/web/releases $DEST/server/releases && mktemp -d $DEST/stage.XXXXXXXX")
+rsync -az --exclude='*.map' "$DIST/" "$HOST:$STAGE/web/"
+rsync -az "$MANIFEST" "$HOST:$STAGE/web/SHA256SUMS"
+rsync -az "$JAR" "$HOST:$STAGE/server-all.jar"
+rsync -az deploy/cratesync.service "$HOST:$STAGE/cratesync.service"
+rsync -az firebase-applet-config.json "$HOST:$STAGE/firebase-applet-config.json"
+
+ssh "$HOST" bash -s -- "$DEST" "$STAGE" "$RELEASE" "$JAR_SHA" "$REV" "$PORT" "$UNIT" <<'REMOTE'
 set -euo pipefail
-export PATH=/home/eric/.local/share/mise/shims:/home/eric/.local/bin:$PATH
-cd "$DEST/app"
-bun install --frozen-lockfile
-bun run build
-echo "$REV" > "$DEST/DEPLOYED"
+DEST=$1 STAGE=$2 RELEASE=$3 JAR_SHA=$4 REV=$5 PORT=$6 UNIT=$7
+exec 9>"$DEST/deploy.lock"
+flock 9
+trap 'rm -rf "$STAGE"' EXIT
 
-sudo install -m 644 deploy/cratesync.service "/etc/systemd/system/$UNIT"
+(cd "$STAGE/web" && sha256sum --quiet -c SHA256SUMS)
+printf '%s  %s\n' "$JAR_SHA" "$STAGE/server-all.jar" | sha256sum --quiet -c -
+
+WEB_TARGET="$DEST/web/releases/$RELEASE"
+if [[ ! -d "$WEB_TARGET" ]]; then
+    mv "$STAGE/web" "$WEB_TARGET"
+fi
+SERVER_TARGET="$DEST/server/releases/$JAR_SHA.jar"
+if [[ ! -f "$SERVER_TARGET" ]]; then
+    mv "$STAGE/server-all.jar" "$SERVER_TARGET"
+fi
+install -m 644 "$STAGE/firebase-applet-config.json" "$DEST/firebase-applet-config.json"
+
+PREV_WEB=$(readlink "$DEST/web/current" || true)
+PREV_SERVER=$(readlink "$DEST/server/current.jar" || true)
+PREV_UNIT=""
+if [[ -f "/etc/systemd/system/$UNIT" ]]; then
+    PREV_UNIT=$(mktemp)
+    cp "/etc/systemd/system/$UNIT" "$PREV_UNIT"
+fi
+
+switch_link() {
+    local target=$1 link=$2
+    ln -s "$target" "${link}.tmp.$$"
+    mv -Tf "${link}.tmp.$$" "$link"
+}
+
+mkdir -p "$DEST/web/legacy-assets"
+if [[ -n "$PREV_WEB" && -d "$PREV_WEB" ]]; then
+    for asset in "$PREV_WEB"/*.wasm; do
+        [[ -f "$asset" ]] || continue
+        legacy="$DEST/web/legacy-assets/${asset##*/}"
+        if [[ ! -e "$legacy" ]]; then ln "$asset" "$legacy"; fi
+    done
+fi
+
+switch_link "$WEB_TARGET" "$DEST/web/current"
+switch_link "$SERVER_TARGET" "$DEST/server/current.jar"
+
+sudo install -m 644 "$STAGE/cratesync.service" "/etc/systemd/system/$UNIT"
 sudo systemctl daemon-reload
 sudo systemctl enable "$UNIT" >/dev/null 2>&1
 sudo systemctl restart "$UNIT"
 
-for _ in $(seq 1 20); do
-  # Quiet on purpose: the first tries land before the server is listening.
-  if curl -fs -o /tmp/cratesync-index.html "http://127.0.0.1:$PORT/"; then
-    break
-  fi
-  sleep 1
-done
-if ! cmp -s /tmp/cratesync-index.html dist/index.html; then
-  echo "The server on 127.0.0.1:$PORT does not answer with the page this build made." >&2
-  sudo systemctl status "$UNIT" --no-pager | tail -15 >&2
-  exit 1
+verify() {
+    local url="http://127.0.0.1:$PORT"
+    local healthy=0
+    for _ in $(seq 1 25); do
+        if curl -fsS "$url/api/health" 2>/dev/null | grep -Fq '"status":"ok"'; then
+            healthy=1
+            break
+        fi
+        sleep 1
+    done
+    [[ "$healthy" -eq 1 ]] || return 1
+
+    curl -fsS "$url/" | grep -Fq "<base href=\"/releases/$RELEASE/\">" || return 1
+    for asset in "$WEB_TARGET"/index.html "$WEB_TARGET"/cratesyncWeb.js "$WEB_TARGET"/firebase-applet-config.json "$WEB_TARGET"/*.wasm; do
+        cmp -s "$asset" <(curl -fsS "$url/releases/$RELEASE/${asset##*/}") || return 1
+    done
+    local studio_status
+    studio_status=$(curl -sS -o /dev/null -w '%{http_code}' "$url/studio/")
+    [[ "$studio_status" == "301" || "$studio_status" == "308" ]] || return 1
+}
+
+if ! verify; then
+    echo "CrateSync failed origin verification on 127.0.0.1:$PORT. Rolling back..." >&2
+    if [[ -n "$PREV_WEB" ]]; then switch_link "$PREV_WEB" "$DEST/web/current"; else rm -f "$DEST/web/current"; fi
+    if [[ -n "$PREV_SERVER" ]]; then switch_link "$PREV_SERVER" "$DEST/server/current.jar"; else rm -f "$DEST/server/current.jar"; fi
+    if [[ -n "$PREV_UNIT" ]]; then
+        sudo install -m 644 "$PREV_UNIT" "/etc/systemd/system/$UNIT"
+        sudo systemctl daemon-reload
+    fi
+    sudo systemctl restart "$UNIT" || true
+    sudo journalctl -u "$UNIT" -n 30 --no-pager >&2 || true
+    rm -f "$PREV_UNIT"
+    exit 1
 fi
-rm -f /tmp/cratesync-index.html
-echo "cratesync.service is active and serves build $REV on 127.0.0.1:$PORT"
+
+rm -f "$PREV_UNIT"
+printf '%s\n' "$REV" > "$DEST/DEPLOYED"
+printf 'cratesync.service is active: commit %s serving Kotlin/Wasm release %s on 127.0.0.1:%s\n' "$REV" "$RELEASE" "$PORT"
 REMOTE
