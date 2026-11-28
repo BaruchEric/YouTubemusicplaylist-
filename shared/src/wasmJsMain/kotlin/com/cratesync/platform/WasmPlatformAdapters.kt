@@ -95,23 +95,6 @@ class WasmFileSystem : PlatformFileSystem {
     override suspend fun exportTextFile(suggestedFileName: String, content: String, mimeType: String): Boolean = true
 }
 
-class WasmInMemoryAuth : PlatformAuth {
-    private val _user = MutableStateFlow<AuthUserProfile?>(null)
-    override val user: StateFlow<AuthUserProfile?> = _user.asStateFlow()
-    private var driveToken: String? = null
-    private var ytToken: String? = null
-    private var idToken: String? = null
-
-    override suspend fun signInGoogle(requestDrive: Boolean, requestYouTube: Boolean): AuthUserProfile {
-        error("Connect Firebase Auth popup bridge in wasmJsMain using firebase-applet-config.json.")
-    }
-    override suspend fun requestAdditionalScopes(drive: Boolean, youtube: Boolean): AuthUserProfile = signInGoogle(drive, youtube)
-    override suspend fun getFirebaseIdToken(): String? = idToken
-    override fun getDriveAccessToken(): String? = driveToken
-    override fun getYouTubeAccessToken(): String? = ytToken
-    override suspend fun signOut() { driveToken = null; ytToken = null; idToken = null; _user.value = null }
-}
-
 class WasmUrlOpener : PlatformUrlOpener {
     override fun openUrl(url: String) = jsOpenExternalUrl(url)
 }

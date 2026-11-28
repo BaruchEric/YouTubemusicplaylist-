@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CrateSync Google sign-in</title>
+  <style>
+    :root { color-scheme: light dark; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #101318; color: #f4f6fb; }
+    main { width: min(430px, calc(100vw - 40px)); padding: 30px; border: 1px solid #303640; border-radius: 18px; background: #171b22; box-shadow: 0 18px 60px #0008; }
+    h1 { margin: 0 0 10px; font-size: 22px; }
+    p { color: #b9c1cf; line-height: 1.45; }
+    button { width: 100%; margin-top: 14px; padding: 12px 16px; border: 0; border-radius: 10px; background: #7cb6ff; color: #07111f; font: inherit; font-weight: 650; cursor: pointer; }
+    button:disabled { cursor: wait; opacity: .65; }
+    #status { min-height: 1.45em; margin-top: 18px; font-size: 14px; }
+    .error { color: #ffadad; }
+    .ok { color: #a8e5bd; }
+    .small { margin-top: 20px; font-size: 12px; color: #7f8999; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Connect Google to CrateSync</h1>
+    <p id="description">Continue in a secure Google sign-in window. CrateSync keeps the resulting session only in memory on this computer.</p>
+    <button id="continue" type="button" disabled>Verifying browser…</button>
+    <div id="status" role="status" aria-live="polite"></div>
+    <p class="small">This one-time page is served by CrateSync on localhost.</p>
+  </main>
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
+    import {
+      GoogleAuthProvider,
+      initializeAuth,
+      inMemoryPersistence,
+      browserPopupRedirectResolver,
+      signInWithPopup,
+      reauthenticateWithPopup
+    } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
+    import {
+      initializeAppCheck,
+      ReCaptchaEnterpriseProvider,
+      getToken
+    } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app-check.js";
+
+    const firebaseConfig = __CRATESYNC_FIREBASE_CONFIG__;
+    const callbackNonce = __CRATESYNC_NONCE__;
+    const expectedEmail = __CRATESYNC_EXPECTED_EMAIL__;
+    const requestDrive = __CRATESYNC_REQUEST_DRIVE__;
+    const requestYouTube = __CRATESYNC_REQUEST_YOUTUBE__;
+    const button = document.getElementById("continue");
+    const status = document.getElementById("status");
+    const description = document.getElementById("description");
+    const app = initializeApp(firebaseConfig);
+    const auth = initializeAuth(app, {
+      persistence: inMemoryPersistence,
+      popupRedirectResolver: browserPopupRedirectResolver
+    });
+    // App Check is required by the Firebase project. Do not fall back to an unverified request.
+    let appCheck = null;
+    let appCheckInitError = null;
+    try {
+      appCheck = initializeAppCheck(app, {
+        provider: new ReCaptchaEnterpriseProvider(firebaseConfig.recaptchaSiteKey),
+        isTokenAutoRefreshEnabled: true
+      });
+    } catch (error) {
+      appCheckInitError = error;
+    }
+    let appCheckReady = false;
+    let appCheckInFlight = null;
+
+    const setStatus = (message, kind = "") => {
+      status.textContent = message;
+      status.className = kind;
+    };
+
+    const isAppCheckError = (error) => {
+      const code = typeof error?.code === "string" ? error.code.toLowerCase() : "";
+      const message = typeof error?.message === "string" ? error.message.toLowerCase() : "";
+      return code.includes("app-check") || code.includes("appcheck") || message.includes("app attestation") || message.includes("app check");
+    };
+
+    // Warm the real reCAPTCHA Enterprise exchange before enabling the popup button. This keeps
+    // popup invocation synchronous on the later, successful user click instead of awaiting
+    // attestation inside that click handler (which browsers may treat as a blocked popup).
+    const warmAppCheck = () => {
+      if (appCheckReady) return Promise.resolve(true);
+      if (appCheckInFlight) return appCheckInFlight;
+      button.disabled = true;
+      button.textContent = "Verifying browser…";
+      description.textContent = "CrateSync is verifying this browser before opening Google sign-in.";
+      setStatus("Verifying browser security…");
+      appCheckInFlight = (async () => {
+        try {
+          if (appCheckInitError || !appCheck) throw new Error("app-check-initialization-failed");
+          await getToken(appCheck, false);
+          appCheckReady = true;
+          button.textContent = "Continue with Google";
+          button.disabled = false;
+          description.textContent = "Complete Google sign-in in the new window. CrateSync keeps the resulting session only in memory on this computer.";
+          setStatus("Browser verified. Continue with Google.", "ok");
+          return true;
+        } catch (error) {
+          appCheckReady = false;
+          button.textContent = "Retry browser verification";
+          button.disabled = false;
+          description.textContent = "Google sign-in requires a browser that passes CrateSync App Check.";
+          setStatus("CrateSync could not verify this browser with App Check. Retry browser verification or return to the app.", "error");
+          return false;
+        } finally {
+          appCheckInFlight = null;
+        }
+      })();
+      return appCheckInFlight;
+    };
+
+    const requestedScopes = () => {
+      const scopes = [];
+      if (requestDrive) {
+        scopes.push("https://www.googleapis.com/auth/drive.readonly");
+        scopes.push("https://www.googleapis.com/auth/drive.file");
+      }
+      if (requestYouTube) scopes.push("https://www.googleapis.com/auth/youtube");
+      return scopes;
+    };
+
+    const genericError = (error) => {
+      const code = typeof error?.code === "string" ? error.code : "";
+      if (code.includes("popup-closed-by-user") || code.includes("cancelled-popup-request")) return "Google sign-in was cancelled.";
+      if (code.includes("popup-blocked")) return "The browser blocked the Google sign-in window. Allow pop-ups and try again.";
+      if (code.includes("app-check") || code.includes("appcheck")) return "CrateSync could not verify this browser. Try again from the app.";
+      return "Google sign-in could not be completed. Close this page and try again from CrateSync.";
+    };
+
+    const sendCallback = async (result) => {
+      const credential = GoogleAuthProvider.credentialFromResult(result);
+      const accessToken = credential?.accessToken || null;
+      if ((requestDrive || requestYouTube) && !accessToken) throw new Error("missing-scoped-token");
+      const user = result.user;
+      const email = (user.email || "").trim();
+      if (!user.uid || !email) throw new Error("missing-account-identity");
+      if (expectedEmail && email.toLowerCase() !== expectedEmail.toLowerCase()) throw new Error("wrong-account");
+      // Force a fresh Firebase ID token for long-running desktop sessions.
+      const idToken = await user.getIdToken(true);
+      const response = await fetch("/callback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
+        body: JSON.stringify({
+          nonce: callbackNonce,
+          idToken,
+          accessToken,
+          uid: user.uid,
+          email,
+          displayName: user.displayName || email
+        })
+      });
+      if (!response.ok) throw new Error("callback-rejected");
+    };
+
+    button.addEventListener("click", async () => {
+      if (!appCheckReady) {
+        await warmAppCheck();
+        return;
+      }
+      button.disabled = true;
+      description.textContent = "Complete Google sign-in in the new window. CrateSync will return to the app when it is verified.";
+      setStatus("Opening Google…");
+      try {
+        const provider = new GoogleAuthProvider();
+        for (const scope of requestedScopes()) provider.addScope(scope);
+        const params = { prompt: "select_account" };
+        if (expectedEmail) params.login_hint = expectedEmail;
+        provider.setCustomParameters(params);
+        const result = auth.currentUser
+          ? await reauthenticateWithPopup(auth.currentUser, provider)
+          : await signInWithPopup(auth, provider);
+        setStatus("Returning to CrateSync…");
+        await sendCallback(result);
+        setStatus("Authentication request received. You can return to CrateSync.", "ok");
+        button.hidden = true;
+      } catch (error) {
+        if (isAppCheckError(error)) {
+          appCheckReady = false;
+          button.textContent = "Retry browser verification";
+          setStatus("CrateSync could not verify this browser with App Check. Retry browser verification or return to the app.", "error");
+        } else {
+          button.textContent = "Continue with Google";
+          setStatus(genericError(error), "error");
+        }
+        button.disabled = false;
+      }
+    });
+
+    void warmAppCheck();
+  </script>
+</body>
+</html>

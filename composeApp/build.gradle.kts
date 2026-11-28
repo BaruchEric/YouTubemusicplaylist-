@@ -56,12 +56,24 @@ kotlin {
             implementation(libs.kotlinx.datetime)
         }
         androidMain.dependencies {
+            implementation(project.dependencies.platform("com.google.firebase:firebase-bom:35.2.0"))
+            implementation("com.google.firebase:firebase-appcheck-playintegrity")
+            implementation("com.google.android.gms:play-services-auth:22.0.0")
+            implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
             implementation(libs.androidx.activity.compose)
             implementation(libs.kotlinx.coroutines.android)
         }
         desktopMain.dependencies {
             implementation(compose.desktop.currentOs)
             implementation(libs.kotlinx.coroutines.swing)
+        }
+        wasmJsMain.dependencies {
+            implementation(npm("firebase", "13.4.0"))
+        }
+        wasmJsTest.dependencies {
+            implementation(libs.kotlin.test)
+            implementation(libs.kotlinx.coroutines.test)
+            implementation(libs.ktor.client.core)
         }
     }
 }
@@ -97,4 +109,9 @@ compose.desktop {
             description = "Local-first music library studio, YouTube Music sync, and Google Drive hub"
         }
     }
+}
+
+dependencies {
+    add("debugImplementation", platform("com.google.firebase:firebase-bom:35.2.0"))
+    add("debugImplementation", "com.google.firebase:firebase-appcheck-debug")
 }

@@ -13,7 +13,11 @@ iosApp/Pods/
 iosApp/iosApp.xcworkspace/xcuserdata/
 *.keystore
 *.jks
-kotlin-js-store/
+# Keep the Wasm dependency lock so fresh builds reproduce the Firebase SDK graph.
+kotlin-js-store/*
+!kotlin-js-store/wasm/
+kotlin-js-store/wasm/*
+!kotlin-js-store/wasm/yarn.lock
 
 # Left over from the Bun web app this project used to be
 node_modules/

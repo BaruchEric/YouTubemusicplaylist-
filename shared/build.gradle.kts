@@ -45,6 +45,7 @@ kotlin {
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)
+            implementation("io.ktor:ktor-client-mock:${libs.versions.ktor.get()}")
             implementation(libs.kotlinx.coroutines.test)
         }
         androidMain.dependencies {

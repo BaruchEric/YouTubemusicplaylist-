@@ -52,6 +52,7 @@ import com.cratesync.youtube.MatchRefresh
 import com.cratesync.youtube.YouTubeApi
 import com.cratesync.youtube.YouTubeBulkMatch
 import com.cratesync.youtube.YouTubePush
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -434,6 +435,12 @@ class CrateSyncStore(
         showToast("Matched $count tracks to YouTube Music.", ToastLevel.SUCCESS)
     }
 
+    private suspend fun ensureGoogleAccess(drive: Boolean = false, youtube: Boolean = false) {
+        if ((!drive || auth.getDriveAccessToken() != null) && (!youtube || auth.getYouTubeAccessToken() != null)) return
+        if (auth.user.value == null) auth.signInGoogle(drive, youtube)
+        else auth.requestAdditionalScopes(drive, youtube)
+    }
+
     fun pushPlaylistToYouTubeWithConfirmation(playlist: Playlist) {
         val byId = repository.tracks.value.associateBy { it.id }
         val tracks = playlist.trackIds.mapNotNull { byId[it] }
@@ -445,25 +452,32 @@ class CrateSyncStore(
             showYouTubeLegalNotice = true,
         ) {
             scope.launch {
-                val now = currentTimeMillis()
-                // Run mandatory 30-day match freshness check before pushing
-                val refreshOutcome = MatchRefresh.refreshMatches(youtubeApi, tracks, now)
-                val (refreshedLibrary, cleared) = MatchRefresh.applyRefresh(repository.tracks.value, refreshOutcome, now)
-                if (cleared > 0) {
-                    repository.setTracks(refreshedLibrary, now)
-                    showToast("Cleared $cleared unavailable YouTube matches during 30-day verification.", ToastLevel.WARNING)
+                try {
+                    ensureGoogleAccess(youtube = true)
+                    val now = currentTimeMillis()
+                    // Run mandatory 30-day match freshness check before pushing
+                    val refreshOutcome = MatchRefresh.refreshMatches(youtubeApi, tracks, now)
+                    val (refreshedLibrary, cleared) = MatchRefresh.applyRefresh(repository.tracks.value, refreshOutcome, now)
+                    if (cleared > 0) {
+                        repository.setTracks(refreshedLibrary, now)
+                        showToast("Cleared $cleared unavailable YouTube matches during 30-day verification.", ToastLevel.WARNING)
+                    }
+                    val freshMap = refreshedLibrary.associateBy { it.id }
+                    val freshTracks = playlist.trackIds.mapNotNull { freshMap[it] }
+                    val outcome = YouTubePush.push(youtubeApi, playlist, freshTracks, now)
+                    val updatedPl = YouTubePush.applyOutcomeToPlaylist(playlist, outcome, now, freshMap)
+                    repository.setPlaylists(repository.playlists.value.map { if (it.id == updatedPl.id) updatedPl else it }, now)
+                    val diff = SyncEngine.computePlaylistDiff(updatedPl, freshMap)
+                    repository.appendSyncEvent(SyncEngine.createSyncEvent(updatedPl, diff, now))
+                    showToast(
+                        outcome.stoppedMessage ?: "Pushed +${outcome.inserted.size} / -${outcome.removed.size} / ~${outcome.moved.size} to YouTube.",
+                        if (outcome.stoppedMessage == null) ToastLevel.SUCCESS else ToastLevel.WARNING,
+                    )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    showToast(error.message ?: "Could not connect to YouTube.", ToastLevel.ERROR)
                 }
-                val freshMap = refreshedLibrary.associateBy { it.id }
-                val freshTracks = playlist.trackIds.mapNotNull { freshMap[it] }
-                val outcome = YouTubePush.push(youtubeApi, playlist, freshTracks, now)
-                val updatedPl = YouTubePush.applyOutcomeToPlaylist(playlist, outcome, now, freshMap)
-                repository.setPlaylists(repository.playlists.value.map { if (it.id == updatedPl.id) updatedPl else it }, now)
-                val diff = SyncEngine.computePlaylistDiff(updatedPl, freshMap)
-                repository.appendSyncEvent(SyncEngine.createSyncEvent(updatedPl, diff, now))
-                showToast(
-                    outcome.stoppedMessage ?: "Pushed +${outcome.inserted.size} / -${outcome.removed.size} / ~${outcome.moved.size} to YouTube.",
-                    if (outcome.stoppedMessage == null) ToastLevel.SUCCESS else ToastLevel.WARNING,
-                )
             }
         }
     }
@@ -472,6 +486,7 @@ class CrateSyncStore(
         _ui.value = _ui.value.copy(isDriveBrowserOpen = true, driveScope = scopeMode, isIndexingDrive = true)
         scope.launch {
             runCatching {
+                ensureGoogleAccess(drive = true)
                 val folders = driveClient.listFolders("root", scopeMode)
                 _ui.value = _ui.value.copy(driveFolders = folders)
                 driveCounter.countFolderStats(folders) { stats ->
@@ -537,6 +552,7 @@ class CrateSyncStore(
             scope.launch {
                 runCatching {
                     val now = currentTimeMillis()
+                    ensureGoogleAccess(drive = true)
                     val existingFileId = driveClient.findManifestFileId()
                     val remoteManifest = existingFileId?.let { driveClient.downloadManifest(it) }
                     val localSnap = LibrarySnapshot(

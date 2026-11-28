@@ -28,7 +28,7 @@ Copy `.env.example` and configure server-side environment variables when running
 
 ## Build & Run Commands
 
-Requires JDK 17+. The Gradle wrapper in the repo (`./gradlew`) downloads Gradle 8.13.
+Requires JDK 17+. The Gradle wrapper in the repo (`./gradlew`) downloads Gradle 9.3.1.
 
 ```bash
 # Run shared multiplatform unit tests
@@ -47,13 +47,17 @@ Requires JDK 17+. The Gradle wrapper in the repo (`./gradlew`) downloads Gradle 
 ./gradlew :server:run
 ```
 
-For **iOS**, build the `ComposeApp` framework (`./gradlew :composeApp:linkDebugFrameworkIosSimulatorArm64`) and open `iosApp/` in Xcode.
+For **iOS**, open `iosApp/CrateSync.xcodeproj` in Xcode, select the CrateSync scheme and run on an Apple Silicon simulator or a signed device. The build resolves Firebase with Swift Package Manager and embeds the Compose framework.
 
-Known gaps (2026-11-27):
+## Google sign-in
 
-- The Android build fails at `checkDebugAarMetadata`. Compose Multiplatform 1.12 needs Android Gradle plugin 9.1 or later, and the project pins 8.11.1.
-- The iOS targets are `iosArm64` and `iosSimulatorArm64`. Compose Multiplatform 1.12 publishes nothing for `iosX64`, so Intel simulators are not supported.
-- The web target is a shell: the folder picker returns nothing, the audio engine plays no sound, there is no database, and Google sign-in throws. music.beric.ca still serves the earlier React app, as `docs/DEPLOY.md` explains.
+Drive requests read access to the library and write access to files the app creates or opens. Publishing to YouTube requests the YouTube permission when the user confirms the action. Reconnect Google Drive renews access for the current account.
+
+Android uses Google Play services authorization and iOS uses the system browser with PKCE. Both exchange the Google credential for a Firebase session with App Check. For a new development machine, register its Android debug signing certificate and register the simulator's App Check debug token in the matching Firebase app. The iOS simulator also reads its app-specific token from the Firebase CLI host config at `~/.config/configstore/firebase-appcheck.json`. Keep debug tokens private. Signed release builds use Play Integrity on Android and App Attest on iOS. Register the release signing certificate and link the Play project before distributing an Android release.
+
+Desktop opens the system browser and listens for a one-time callback on an available localhost port from 3000 through 3002. The Kotlin web client opens a Firebase Google popup on its own origin. Both use Firebase App Check with reCAPTCHA Enterprise. The web development server uses the authorized origin `http://localhost:8080`.
+
+The iOS targets are `iosArm64` and `iosSimulatorArm64`. On Kotlin/Wasm the folder picker, playback and local database still need browser implementations. See [deployment instructions](docs/DEPLOY.md) for the two web clients.
 
 ## Privacy & Policies
 

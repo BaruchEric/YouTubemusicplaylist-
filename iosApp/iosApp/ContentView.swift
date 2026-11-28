@@ -1,10 +1,16 @@
 import SwiftUI
 import UIKit
 import ComposeApp
+import FirebaseCore
 
 struct ComposeView: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> UIViewController {
-        MainViewControllerKt.MainViewController()
+        let google = GoogleSignIn()
+        let controller = MainViewControllerKt.MainViewController(
+            google: google, apiKey: FirebaseApp.app()!.options.apiKey!, bundleId: Bundle.main.bundleIdentifier!
+        )
+        google.controller = controller
+        return controller
     }
 
     func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}

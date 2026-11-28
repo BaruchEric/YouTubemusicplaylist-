@@ -3,14 +3,19 @@ package com.cratesync
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.ui.Modifier
 import com.cratesync.platform.AndroidFileSystem
-import com.cratesync.platform.AndroidInMemoryAuth
 import com.cratesync.platform.AndroidMedia3AudioEngine
 import com.cratesync.platform.AndroidUrlOpener
 import com.cratesync.platform.PlatformDatabaseDriverFactory
 import com.cratesync.state.CrateSyncStore
 import com.cratesync.state.createCrateSyncStore
 import com.cratesync.ui.CrateSyncApp
+import com.cratesync.ui.theme.CrateColors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -29,12 +34,14 @@ class MainActivity : ComponentActivity() {
             driverFactory = PlatformDatabaseDriverFactory(applicationContext),
             audioEngine = audioEngine,
             fileSystem = AndroidFileSystem(applicationContext),
-            auth = AndroidInMemoryAuth(),
+            auth = AndroidGoogleSignIn(this).createAuth(),
             urlOpener = AndroidUrlOpener(applicationContext),
             apiBaseUrl = "http://10.0.2.2:3000",
         )
         setContent {
-            CrateSyncApp(store = store)
+            Box(Modifier.fillMaxSize().background(CrateColors.NavChrome).safeDrawingPadding()) {
+                CrateSyncApp(store = store)
+            }
         }
     }
 
