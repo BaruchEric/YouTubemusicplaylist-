@@ -14,6 +14,7 @@ import com.cratesync.core.ScannedFile
 import com.cratesync.core.SyncEngine
 import com.cratesync.core.extractAudioFormat
 import com.cratesync.core.linkDriveSongToLocalFile
+import com.cratesync.drive.DriveBreadcrumb
 import com.cratesync.drive.DriveFairDfsFolderCounter
 import com.cratesync.drive.DriveFolderCountStats
 import com.cratesync.drive.DriveFolderItem
@@ -76,6 +77,7 @@ data class CrateSyncUiState(
     val pushDialogPlaylistId: String? = null,
     val isDriveBrowserOpen: Boolean = false,
     val driveScope: DriveFolderScope = DriveFolderScope.MY_DRIVE,
+    val driveBreadcrumbs: List<DriveBreadcrumb> = listOf(DriveBreadcrumb("root", "My Drive")),
     val driveFolders: List<DriveFolderItem> = emptyList(),
     val driveFolderStats: Map<String, DriveFolderCountStats> = emptyMap(),
     val hideZeroAudioDriveFolders: Boolean = false,
@@ -104,6 +106,7 @@ class CrateSyncStore(
 
     private val driveCounter = DriveFairDfsFolderCounter(driveClient)
     private var watcherJob: Job? = null
+    private var driveBrowserJob: Job? = null
 
     init {
         refreshWatcherLoop()
@@ -488,23 +491,78 @@ class CrateSyncStore(
     }
 
     fun openDriveBrowser(scopeMode: DriveFolderScope = DriveFolderScope.MY_DRIVE) {
-        _ui.value = _ui.value.copy(isDriveBrowserOpen = true, driveScope = scopeMode, isIndexingDrive = true)
-        scope.launch {
-            runCatching {
-                ensureGoogleAccess(drive = true)
-                val folders = driveClient.listFolders("root", scopeMode)
-                _ui.value = _ui.value.copy(driveFolders = folders)
-                driveCounter.countFolderStats(folders) { stats ->
-                    _ui.value = _ui.value.copy(driveFolderStats = stats)
-                }
-            }.onFailure { err ->
-                showToast(err.message ?: "Unable to browse Google Drive folders.", ToastLevel.ERROR)
-            }
-            _ui.value = _ui.value.copy(isIndexingDrive = false)
-        }
+        val rootLabel = if (scopeMode == DriveFolderScope.SHARED_WITH_ME) "Shared with me" else "My Drive"
+        _ui.value = _ui.value.copy(
+            isDriveBrowserOpen = true,
+            driveScope = scopeMode,
+            driveBreadcrumbs = listOf(DriveBreadcrumb("root", rootLabel)),
+        )
+        loadDriveFoldersForCurrentCrumb(forceRecount = false)
     }
 
-    fun closeDriveBrowser() { _ui.value = _ui.value.copy(isDriveBrowserOpen = false) }
+    fun openDriveSubfolder(folder: DriveFolderItem) {
+        val nextCrumbs = _ui.value.driveBreadcrumbs + DriveBreadcrumb(folder.id, folder.name)
+        _ui.value = _ui.value.copy(driveBreadcrumbs = nextCrumbs)
+        loadDriveFoldersForCurrentCrumb(forceRecount = false)
+    }
+
+    fun navigateDriveBreadcrumb(index: Int) {
+        val current = _ui.value.driveBreadcrumbs
+        if (index !in current.indices || index == current.lastIndex) return
+        _ui.value = _ui.value.copy(driveBreadcrumbs = current.take(index + 1))
+        loadDriveFoldersForCurrentCrumb(forceRecount = false)
+    }
+
+    fun recountCurrentDriveFolders() {
+        loadDriveFoldersForCurrentCrumb(forceRecount = true)
+    }
+
+    private fun loadDriveFoldersForCurrentCrumb(forceRecount: Boolean) {
+        driveBrowserJob?.cancel()
+        val scopeMode = _ui.value.driveScope
+        val currentCrumb = _ui.value.driveBreadcrumbs.lastOrNull() ?: DriveBreadcrumb("root", "My Drive")
+        _ui.value = _ui.value.copy(
+            driveFolders = emptyList(),
+            driveFolderStats = emptyMap(),
+            isIndexingDrive = true,
+        )
+        lateinit var launched: Job
+        launched = scope.launch {
+            try {
+                ensureGoogleAccess(drive = true)
+                val folders = driveClient.listFolders(currentCrumb.id, scopeMode)
+                val seededStats = if (forceRecount) {
+                    emptyMap()
+                } else {
+                    folders.mapNotNull { f -> driveCounter.getCachedStats(f.id)?.let { f.id to it } }.toMap()
+                }
+                _ui.value = _ui.value.copy(
+                    driveFolders = folders,
+                    driveFolderStats = seededStats,
+                )
+                driveCounter.countFolderStats(folders, forceRecount = forceRecount) { stats ->
+                    if (driveBrowserJob === launched) {
+                        _ui.value = _ui.value.copy(driveFolderStats = stats)
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Exception) {
+                showToast(err.message ?: "Unable to browse Google Drive folders.", ToastLevel.ERROR)
+            } finally {
+                if (driveBrowserJob === launched) {
+                    _ui.value = _ui.value.copy(isIndexingDrive = false)
+                }
+            }
+        }
+        driveBrowserJob = launched
+    }
+
+    fun closeDriveBrowser() {
+        driveBrowserJob?.cancel()
+        driveBrowserJob = null
+        _ui.value = _ui.value.copy(isDriveBrowserOpen = false, isIndexingDrive = false)
+    }
     fun toggleHideZeroAudioDriveFolders() {
         _ui.value = _ui.value.copy(hideZeroAudioDriveFolders = !_ui.value.hideZeroAudioDriveFolders)
     }

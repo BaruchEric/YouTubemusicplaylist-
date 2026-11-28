@@ -3,6 +3,7 @@ package com.cratesync.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -31,10 +33,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.cratesync.core.SyncEngine
+import com.cratesync.drive.DriveBreadcrumb
 import com.cratesync.drive.DriveFolderCountStats
 import com.cratesync.drive.DriveFolderItem
 import com.cratesync.drive.DriveFolderScope
@@ -146,31 +150,45 @@ fun BulkMatchDialog(
 }
 
 /**
- * Google Drive Folder Browser powered by the fair 3-phase DFS audio/subfolder counter
- * with `Hide 0 audio` filtering and per-device local folder binding.
+ * Google Drive Folder Browser powered by the fair 3-phase concurrent batched DFS audio/subfolder counter
+ * with `Hide 0 audio` filtering, nested folder drill-down breadcrumbs, and per-device local folder binding.
  */
 @Composable
 fun DriveFolderBrowserDialog(
     scope: DriveFolderScope,
+    breadcrumbs: List<DriveBreadcrumb>,
     folders: List<DriveFolderItem>,
     stats: Map<String, DriveFolderCountStats>,
     hideZeroAudio: Boolean,
     isIndexing: Boolean,
     onSwitchScope: (DriveFolderScope) -> Unit,
+    onOpenFolder: (DriveFolderItem) -> Unit,
+    onNavigateBreadcrumb: (Int) -> Unit,
+    onRecount: () -> Unit,
     onToggleHideZero: () -> Unit,
     onBindFolder: (DriveFolderItem, localPath: String, FolderSyncDirection, autoCache: Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var localPathInput by remember { mutableStateOf("Music") }
-    var selectedFolder by remember { mutableStateOf<DriveFolderItem?>(null) }
+    var selectedFolder by remember(scope, breadcrumbs) { mutableStateOf<DriveFolderItem?>(null) }
 
     val visibleFolders = remember(folders, stats, hideZeroAudio) {
         if (!hideZeroAudio) folders
         else folders.filter { f ->
             val st = stats[f.id]
-            st == null || st.audioCount > 0 || st.isPartial
+            st == null || !st.isDone || st.audioCount > 0
         }
     }
+
+    val currentCrumbFolder = remember(breadcrumbs) {
+        if (breadcrumbs.size > 1) {
+            val crumb = breadcrumbs.last()
+            DriveFolderItem(id = crumb.id, name = crumb.name)
+        } else {
+            null
+        }
+    }
+    val folderToBind = selectedFolder ?: currentCrumbFolder
 
     Dialog(onDismissRequest = onDismiss) {
         Column(
@@ -183,7 +201,13 @@ fun DriveFolderBrowserDialog(
         ) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Select Google Drive Music Folder", style = CrateType.SectionTitle)
-                if (isIndexing) Text("Indexing Drive…", style = CrateType.TabularMono, color = CrateColors.Amber)
+                if (isIndexing) {
+                    Text("Indexing Drive…", style = CrateType.TabularMono, color = CrateColors.Amber)
+                } else {
+                    TextButton(onClick = onRecount) {
+                        Text("Recount", fontSize = 12.sp, color = CrateColors.TextSecondary)
+                    }
+                }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { onSwitchScope(DriveFolderScope.MY_DRIVE) }) {
@@ -196,25 +220,91 @@ fun DriveFolderBrowserDialog(
                     Text(if (hideZeroAudio) "Showing Audio Folders" else "Hide 0 audio")
                 }
             }
-            HorizontalDivider(color = CrateColors.BorderHairline)
-            LazyColumn(modifier = Modifier.heightIn(max = 260.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                items(visibleFolders) { folder ->
-                    val st = stats[folder.id]
-                    val suffix = if (st?.isPartial == true) "+" else ""
-                    val isSelected = selectedFolder?.id == folder.id
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(if (isSelected) CrateColors.SurfaceElevated else CrateColors.Surface, RoundedCornerShape(6.dp))
-                            .clickable { selectedFolder = folder }
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(folder.name, color = CrateColors.TextPrimary, fontSize = 13.sp, fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal)
+            if (breadcrumbs.size > 1) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    breadcrumbs.forEachIndexed { index, crumb ->
+                        if (index > 0) {
+                            Text("›", color = CrateColors.TextMuted, fontSize = 12.sp)
+                        }
+                        val isLast = index == breadcrumbs.lastIndex
                         Text(
-                            text = if (st != null) "${st.subfolderCount}$suffix folders · ${st.audioCount}$suffix audio" else "Counting…",
-                            style = CrateType.TabularMono,
+                            text = crumb.name,
+                            fontSize = 12.sp,
+                            fontWeight = if (isLast) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (isLast) CrateColors.TextPrimary else CrateColors.Accent,
+                            modifier = Modifier
+                                .clickable(enabled = !isLast) { onNavigateBreadcrumb(index) }
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
                         )
+                    }
+                }
+            }
+            HorizontalDivider(color = CrateColors.BorderHairline)
+            if (visibleFolders.isEmpty()) {
+                val emptyText = when {
+                    isIndexing -> "Loading Google Drive folders…"
+                    hideZeroAudio && folders.isNotEmpty() -> "No folders with audio found here."
+                    breadcrumbs.size > 1 -> "No subfolders inside \"${breadcrumbs.last().name}\"."
+                    else -> "No folders found."
+                }
+                Text(
+                    text = emptyText,
+                    fontSize = 12.sp,
+                    color = CrateColors.TextMuted,
+                    modifier = Modifier.padding(vertical = 20.dp),
+                )
+            } else {
+                LazyColumn(modifier = Modifier.heightIn(max = 260.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    items(visibleFolders, key = { it.id }) { folder ->
+                        val st = stats[folder.id]
+                        val suffix = if (st?.isPartial == true) "+" else ""
+                        val isSelected = selectedFolder?.id == folder.id
+                        val canOpen = st == null || st.subfolderCount > 0 || st.isPartial
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(if (isSelected) CrateColors.SurfaceElevated else CrateColors.Surface, RoundedCornerShape(6.dp))
+                                .clickable { selectedFolder = folder }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = folder.name,
+                                color = CrateColors.TextPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = if (st != null) "${st.subfolderCount}$suffix folders · ${st.audioCount}$suffix audio" else "Counting…",
+                                    style = CrateType.TabularMono,
+                                    color = if (st != null && st.audioCount > 0) CrateColors.TextPrimary else CrateColors.TextSecondary,
+                                )
+                                if (canOpen) {
+                                    Text(
+                                        text = "Open ›",
+                                        fontSize = 12.sp,
+                                        color = CrateColors.Accent,
+                                        modifier = Modifier
+                                            .clickable { onOpenFolder(folder) }
+                                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -229,14 +319,17 @@ fun DriveFolderBrowserDialog(
                 TextButton(onClick = onDismiss) { Text("Cancel") }
                 Spacer(Modifier.width(8.dp))
                 Button(
-                    enabled = selectedFolder != null,
+                    enabled = folderToBind != null,
                     onClick = {
-                        selectedFolder?.let { onBindFolder(it, localPathInput, FolderSyncDirection.BIDIRECTIONAL, true) }
+                        folderToBind?.let { onBindFolder(it, localPathInput, FolderSyncDirection.BIDIRECTIONAL, true) }
                         onDismiss()
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = CrateColors.Accent),
                 ) {
-                    Text("Bind Folder")
+                    Text(
+                        if (folderToBind != null && selectedFolder == null) "Bind \"${folderToBind.name}\""
+                        else "Bind Folder",
+                    )
                 }
             }
         }

@@ -48,6 +48,12 @@ data class DriveFolderCountStats(
     val audioCount: Int,
     val subfolderCount: Int,
     val isPartial: Boolean = false,
+    val isDone: Boolean = !isPartial,
+)
+
+data class DriveBreadcrumb(
+    val id: String,
+    val name: String,
 )
 
 enum class DriveFolderScope { MY_DRIVE, SHARED_WITH_ME }

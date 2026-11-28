@@ -231,11 +231,15 @@ fun CrateSyncApp(store: CrateSyncStore) {
             if (ui.isDriveBrowserOpen) {
                 DriveFolderBrowserDialog(
                     scope = ui.driveScope,
+                    breadcrumbs = ui.driveBreadcrumbs,
                     folders = ui.driveFolders,
                     stats = ui.driveFolderStats,
                     hideZeroAudio = ui.hideZeroAudioDriveFolders,
                     isIndexing = ui.isIndexingDrive,
                     onSwitchScope = { store.openDriveBrowser(it) },
+                    onOpenFolder = store::openDriveSubfolder,
+                    onNavigateBreadcrumb = store::navigateDriveBreadcrumb,
+                    onRecount = store::recountCurrentDriveFolders,
                     onToggleHideZero = store::toggleHideZeroAudioDriveFolders,
                     onBindFolder = store::bindDriveFolderMapping,
                     onDismiss = store::closeDriveBrowser,
